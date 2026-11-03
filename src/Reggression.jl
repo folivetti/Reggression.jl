@@ -1,0 +1,26 @@
+module Reggression
+
+using CSV
+using DataFrames
+import Libdl
+
+include("library.jl")
+include("session.jl")
+include("query.jl")
+
+export ReggressionSession,
+       ReggressionError,
+       initialize,
+       set_library!,
+       native_version,
+       version,
+       run_raw,
+       run_query,
+       top,
+       persist!,
+       db_insert!,
+       set_fit!,
+       set_simple_output!,
+       set_varnames!
+
+end # module Reggression

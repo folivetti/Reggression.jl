@@ -1,0 +1,7 @@
+Manifest.toml
+*.cov
+*.jl.cov
+*.jl.mem
+.DS_Store
+docs/build/
+deps/libreggression_capi.*
