@@ -58,6 +58,15 @@ REGRESSION_LIB=/path/to/libreggression_capi.so julia --project -e 'using Reggres
 - `native_version()` / `version()`
 - `set_simple_output!`, `set_varnames!`
 
+## Examples
+
+[`examples/top_insert.jl`](examples/top_insert.jl) demonstrates duplicate
+detection, fitting one expression, and querying it back:
+
+```bash
+julia --project=. examples/top_insert.jl
+```
+
 ## Tests
 
 ```bash
