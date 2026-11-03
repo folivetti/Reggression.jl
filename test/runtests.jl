@@ -26,9 +26,28 @@ const DATASET = joinpath(@__DIR__, "data", "sine.csv")
         @test Reggression._db_spec(reg) == db
 
         @testset "insert + top" begin
-            eid = db_insert!(reg, "t0 * x0")
-            @test eid isa Int
-            @test eid >= 0
+            first_insert = db_insert!(reg, "t0 * x0")
+            @test first_insert isa InsertResult
+            @test first_insert.eid >= 0
+            @test !first_insert.existed
+            @test isnew(first_insert)
+            eid = first_insert.eid
+
+            # Re-inserting the same expression (even with different parens)
+            # must return the same e-class and report existed=true, without
+            # fitting.
+            again = db_insert!(reg, "t0 * x0")
+            @test again.eid == eid
+            @test again.existed
+            @test !isnew(again)
+
+            parenthesised = db_insert!(reg, "(t0 * x0)")
+            @test parenthesised.eid == eid
+            @test parenthesised.existed
+
+            other = db_insert!(reg, "t0 + x0")
+            @test other.eid != eid
+            @test !other.existed
 
             msg = set_fit!(reg; eid = eid, fitness = 0.9)
             @test occursin("db-set-fit", msg)

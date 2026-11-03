@@ -27,9 +27,11 @@ using Reggression, DataFrames
 
 egg = ReggressionSession("train.csv"; loss = :MSE, db = "egraph.db")
 
-# Build from scratch (DB-native):
-eid = db_insert!(egg, "t0 * x0")
-set_fit!(egg; eid = eid, fitness = 0.9)
+# Build from scratch (DB-native, no fitting on insert):
+res = db_insert!(egg, "t0 * x0")
+res.eid       # root e-class id
+res.existed   # false the first time, true if the expression was already there
+set_fit!(egg; eid = res.eid, fitness = 0.9)
 top(egg, 10)
 
 # Query an existing DB:
@@ -48,7 +50,8 @@ REGRESSION_LIB=/path/to/libreggression_capi.so julia --project -e 'using Reggres
 
 - `ReggressionSession(dataset; ...)`
 - `top(reg, n; filters, criteria, pattern, root, negate, ci, data)`
-- `db_insert!(reg, expr; alg)`
+- `db_insert!(reg, expr; alg)` → `InsertResult(eid, existed)`
+- `isnew(result)`
 - `set_fit!(reg; eid, fitness)`
 - `persist!(reg; fname, fit_db)`
 - `run_raw(reg, query)` / `run_query(reg, query; dataframe)`
@@ -66,6 +69,10 @@ REGRESSION_LIB="$SO" julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.tes
 
 ## Notes
 
+- `db_insert!` never fits/evaluates. It uses the native `insert-check`
+  command: the returned `existed` flag means the expression's root e-class was
+  already structurally present in the graph (e.g. `t0 * x0` and `(t0 * x0)`
+  report the same e-class and `existed=true` on the second call).
 - The session's `db` file **is** the persisted e-graph; `persist!` makes a
   file-level snapshot (main DB + WAL/SHM) for compatibility with the Python
   API. The legacy Haskell `persist` command writes an in-memory graph and is

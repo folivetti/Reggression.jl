@@ -105,27 +105,49 @@ function top(reg::ReggressionSession, n::Integer = 5;
 end
 
 """
-    db_insert!(reg, expr; alg="TIR", fname="", fit_db="") -> Int
+    InsertResult(eid, existed)
 
-Insert one expression into the DB-backed e-graph and return its root e-class
-id. `alg` selects the parser (`TIR`, `HL`, `OPERON`, `BINGO`, `GOMEA`, `PYSR`,
-`SBP`, `EPLEX`, `NEOGP`).
+Result of [`db_insert!`](@ref). `existed` is `true` when the expression's root
+e-class was already structurally present in the graph before this call.
+"""
+struct InsertResult
+    eid::Int
+    existed::Bool
+end
+
+Base.show(io::IO, r::InsertResult) =
+    print(io, "InsertResult(eid=", r.eid, ", existed=", r.existed, ")")
+
+isnew(r::InsertResult) = !r.existed
+
+"""
+    db_insert!(reg, expr; alg="TIR", fname="", fit_db="") -> InsertResult
+
+Insert one expression into the DB-backed e-graph, without fitting it. Returns
+the root e-class id and whether the expression already existed (structurally)
+before the call. `alg` selects the parser (`TIR`, `HL`, `OPERON`, `BINGO`,
+`GOMEA`, `PYSR`, `SBP`, `EPLEX`, `NEOGP`).
 
 This is the local eggp delta: the subgraph is written through and
-content-addressed. Evaluate the expression and record its fitness with
+content-addressed, so repeated inserts of the same expression return the same
+`eid` with `existed=true`. Evaluate the expression and record its fitness with
 [`set_fit!`](@ref) before it appears in [`top`](@ref).
 """
 function db_insert!(reg::ReggressionSession, expr::AbstractString;
-                 alg::AbstractString = "TIR",
-                 fname::AbstractString = "",
-                 fit_db::AbstractString = "")
+                    alg::AbstractString = "TIR",
+                    fname::AbstractString = "",
+                    fit_db::AbstractString = "")
     db = isempty(fname) ? reg.db : String(fname)
     fd = isempty(fit_db) ? reg.fit_db : String(fit_db)
     spec = isempty(fd) ? db : "$db:$fd"
-    out = strip(run_raw(reg, "insert $spec $(reg.dataset_name) $alg $expr"))
-    eid = tryparse(Int, out)
-    eid === nothing && throw(ReggressionError("insert failed: $out"))
-    return eid
+    out = strip(run_raw(reg, "insert-check $spec $(reg.dataset_name) $alg $expr"))
+    parts = split(out, ',')
+    length(parts) == 2 || throw(ReggressionError("insert failed: $out"))
+    eid = tryparse(Int, parts[1])
+    existed = tryparse(Int, parts[2])
+    (eid === nothing || existed === nothing) &&
+        throw(ReggressionError("insert failed: $out"))
+    return InsertResult(eid, existed != 0)
 end
 
 """
