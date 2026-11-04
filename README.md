@@ -103,6 +103,15 @@ enumeration, and joining to an independently built fitted DB via the canonical
 julia --project=. examples/eqsat_fitted_join.jl
 ```
 
+[`examples/integration_workflow.jl`](examples/integration_workflow.jl) is the
+complete integration example: batched candidate generation, duplicate skipping,
+frontier eqsat per batch, canonical eids, canonical expression enumeration, and
+a fitness join against an independently built fitted DB:
+
+```bash
+julia --project=. examples/integration_workflow.jl
+```
+
 ## Tests
 
 ```bash
