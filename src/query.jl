@@ -164,6 +164,173 @@ function set_fit!(reg::ReggressionSession; eid::Integer, fitness::Real,
     return run_raw(reg, "set-fit $spec $(reg.dataset_name) $eid $fitness")
 end
 
+"""
+    eqsat_frontier(reg; iterations=10, ruleset="default",
+                   fname="", fit_db="") -> String
+
+Re-saturate only the frontier of the e-graph: the classes created or merged
+since the last pass. Use this after a batch of `db_insert!` calls instead of a
+full `eqsat`.
+"""
+function eqsat_frontier(reg::ReggressionSession; iterations::Integer = 10,
+                        ruleset::AbstractString = "default",
+                        fname::AbstractString = "",
+                        fit_db::AbstractString = "")
+    db = isempty(fname) ? reg.db : String(fname)
+    fd = isempty(fit_db) ? reg.fit_db : String(fit_db)
+    spec = isempty(fd) ? db : "$db:$fd"
+    return run_raw(reg,
+        "eqsat-frontier $spec $(reg.dataset_name) $iterations $ruleset")
+end
+
+"""
+    canonical_eid(reg, eid; fname="", fit_db="") -> Int
+
+Resolve `eid` to its canonical representative after equality saturation.
+Throws `ReggressionError` when the e-class does not exist.
+"""
+function canonical_eid(reg::ReggressionSession, eid::Integer;
+                       fname::AbstractString = "",
+                       fit_db::AbstractString = "")
+    db = isempty(fname) ? reg.db : String(fname)
+    fd = isempty(fit_db) ? reg.fit_db : String(fit_db)
+    spec = isempty(fd) ? db : "$db:$fd"
+    out = strip(run_raw(reg,
+        "canonical-eid $spec $(reg.dataset_name) $eid"))
+    ceid = tryparse(Int, out)
+    ceid === nothing &&
+        throw(ReggressionError("canonical-eid failed: $out"))
+    return ceid
+end
+
+"""
+    all_expressions(reg; limit=0, fname="", fit_db="") -> DataFrame
+
+Enumerate canonical e-classes and their best expression as
+`Id,Expression,Size,Key`. `Key` is a commutative/associative canonical key
+(parameters relabelled, `Add`/`Mul` operands sorted), suitable for joining
+against [`fitness_lookup`](@ref) from an independently built fitted DB.
+`limit <= 0` means all canonical classes.
+
+For large e-graphs this can return a large table; use `limit` or follow up with
+your own filtering.
+"""
+function all_expressions(reg::ReggressionSession; limit::Integer = 0,
+                         fname::AbstractString = "",
+                         fit_db::AbstractString = "")
+    db = isempty(fname) ? reg.db : String(fname)
+    fd = isempty(fit_db) ? reg.fit_db : String(fit_db)
+    spec = isempty(fd) ? db : "$db:$fd"
+    return run_query(reg,
+        "canonical-expressions $spec $(reg.dataset_name) $limit")
+end
+
+"""
+    get_nexpressions(reg, eid; n=10, canonicalize=true,
+                     fname="", fit_db="") -> Vector{String}
+
+Return up to `n` expression variants from the e-class `eid`. By default the id
+is canonicalised first, so this is safe to call with eids saved before an
+equality-saturation merge.
+"""
+function get_nexpressions(reg::ReggressionSession, eid::Integer; n::Integer = 10,
+                          canonicalize::Bool = true,
+                          fname::AbstractString = "",
+                          fit_db::AbstractString = "")
+    db = isempty(fname) ? reg.db : String(fname)
+    fd = isempty(fit_db) ? reg.fit_db : String(fit_db)
+    spec = isempty(fd) ? db : "$db:$fd"
+    eid = canonicalize ? canonical_eid(reg, eid; fname = db, fit_db = fd) : eid
+    out = strip(run_raw(reg,
+        "getNExprs $spec $(reg.dataset_name) $n $eid"))
+    lines = isempty(out) ? String[] : String.(split(out, '\n'))
+    isempty(lines) && return String[]
+    return first(lines) == "Expression" ? lines[2:end] : lines
+end
+
+"""
+    report(reg, eid; ci=false, data=nothing, test_data=nothing,
+           loss=nothing) -> String
+
+Return the native report for `eid` (expression, metrics, fitness, and
+optionally profile-likelihood CIs). The native report is a ragged key/value
+text block, so it is returned as a string.
+"""
+function report(reg::ReggressionSession, eid::Integer; ci::Bool = false,
+                data = nothing, test_data = nothing, loss = nothing)
+    train = something(data, reg.dataset)
+    test = something(test_data,
+                     isempty(reg.test_data) ? "-" : reg.test_data)
+    lossstr = something(loss, loss_arg(reg))
+    cistr = ci ? " with ci" : ""
+    return run_raw(reg,
+        "report $(_db_spec(reg)) $(reg.dataset_name) $train $test $eid$cistr $lossstr")
+end
+
+"""
+    normalize_expression(expr) -> String
+
+Normalise a printed expression for display/comparison: remove whitespace and
+relabel parameters `tN` in order of first appearance to `t0, t1, ...`.
+
+For cross-database fitness joins use the native `Key` column from
+[`all_expressions`](@ref) / [`fitness_lookup`](@ref) instead: it also sorts and
+flattens commutative `Add`/`Mul` operands, which this string helper cannot do.
+"""
+function normalize_expression(expr::AbstractString)
+    s = replace(strip(expr), r"\s+" => "")
+    mapping = Dict{Int,Int}()
+    out = IOBuffer()
+    pos = 1
+    for m in eachmatch(r"t(\d+)", s)
+        if m.offset > pos
+            write(out, s[pos:m.offset-1])
+        end
+        k = parse(Int, m.captures[1])
+        v = get!(mapping, k) do
+            length(mapping)
+        end
+        write(out, "t", v)
+        pos = m.offset + length(m.match)
+    end
+    pos <= lastindex(s) && write(out, s[pos:end])
+    return String(take!(out))
+end
+
+"""
+    fitness_lookup(fitted; n=1_000_000) -> Dict{String,Float64}
+
+Build a canonical-key → fitness lookup from an independently built fitted
+e-graph DB. The keys are the same `Key` values returned by
+[`all_expressions`](@ref), so you can join an eqsat DB to a fitted DB even when
+their e-class ids and commutative operand orders differ:
+
+```julia
+exprs  = all_expressions(eq_reg)
+lookup = fitness_lookup(fitted_reg)
+for row in eachrow(exprs)
+    fit = get(lookup, row.Key, missing)
+end
+```
+
+The native `Key` relabels parameters and sorts/flattens `Add`/`Mul` operands.
+It is still a structural key: equality saturation does not guarantee a unique
+normal form, so semantically equal but structurally different expressions can
+miss. If you control both DBs, merging them with `db_insert!` + `set_fit!` is
+the most robust option.
+"""
+function fitness_lookup(fitted::ReggressionSession; n::Integer = 1_000_000)
+    df = run_query(fitted,
+        "fitted-expressions $(_db_spec(fitted)) $(fitted.dataset_name) $n")
+    lookup = Dict{String,Float64}()
+    isempty(df) && return lookup
+    for row in eachrow(df)
+        ismissing(row.Fitness) && continue
+        lookup[string(row.Key)] = Float64(row.Fitness)
+    end
+    return lookup
+end
+
 function _copy_db(src::String, dst::String)
     isfile(src) || throw(ReggressionError("database does not exist: $src"))
     for suffix in ("", "-wal", "-shm")

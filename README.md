@@ -53,10 +53,37 @@ REGRESSION_LIB=/path/to/libreggression_capi.so julia --project -e 'using Reggres
 - `db_insert!(reg, expr; alg)` → `InsertResult(eid, existed)`
 - `isnew(result)`
 - `set_fit!(reg; eid, fitness)`
+- `eqsat_frontier(reg; iterations, ruleset)`
+- `canonical_eid(reg, eid)`
+- `all_expressions(reg; limit)` → `Id, Expression, Size, Key`
+- `get_nexpressions(reg, eid; n)`
+- `report(reg, eid; ci, data, test_data, loss)`
+- `fitness_lookup(fitted; n)` → `Dict{String,Float64}` keyed by `Key`
+- `normalize_expression(expr)`
 - `persist!(reg; fname, fit_db)`
 - `run_raw(reg, query)` / `run_query(reg, query; dataframe)`
 - `native_version()` / `version()`
 - `set_simple_output!`, `set_varnames!`
+
+### Joining an independently built fitted DB
+
+`Key` is a commutative/associative canonical key produced by the native
+`canonical-expressions` command: parameters are relabelled and `Add`/`Mul`
+operands are flattened/sorted. It is stable across independent e-graphs, so:
+
+```julia
+exprs  = all_expressions(eq_reg)          # Id, Expression, Size, Key
+lookup = fitness_lookup(fitted_reg)        # Key => Fitness
+
+for row in eachrow(exprs)
+    fit = get(lookup, row.Key, missing)
+end
+```
+
+This is still a structural key; equality saturation does not guarantee a
+unique normal form, so some semantically equal but structurally different
+expressions can miss. If you control both DBs, merging them with
+`db_insert!` + `set_fit!` is the most robust option.
 
 ## Examples
 
@@ -65,6 +92,15 @@ detection, fitting one expression, and querying it back:
 
 ```bash
 julia --project=. examples/top_insert.jl
+```
+
+[`examples/eqsat_fitted_join.jl`](examples/eqsat_fitted_join.jl) demonstrates
+the full loop: insert/duplicate check, frontier eqsat, canonical expression
+enumeration, and joining to an independently built fitted DB via the canonical
+`Key` column:
+
+```bash
+julia --project=. examples/eqsat_fitted_join.jl
 ```
 
 ## Tests

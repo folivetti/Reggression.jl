@@ -116,4 +116,77 @@ const DATASET = joinpath(@__DIR__, "data", "sine.csv")
         close(reg)
         @test !isdir(owned)
     end
+
+    @testset "eqsat wrappers + independent fitted join" begin
+        mktempdir() do dir
+            eqdb = joinpath(dir, "eq.db")
+            eq = ReggressionSession(DATASET; db = eqdb, dataset_name = "sine")
+            try
+                a = db_insert!(eq, "t0 * x0")
+                b = db_insert!(eq, "t0 + x0")
+                @test !a.existed && !b.existed
+
+                @test canonical_eid(eq, a.eid) == a.eid
+                @test_throws ReggressionError canonical_eid(eq, 999999)
+
+                variants = get_nexpressions(eq, a.eid; n = 5)
+                @test variants isa Vector{String}
+                @test any(occursin("x0", v) for v in variants)
+
+                msg = eqsat_frontier(eq; iterations = 1)
+                @test occursin("re-saturated", msg)
+
+                # Eids saved before eqsat can still be resolved.
+                @test canonical_eid(eq, a.eid) isa Int
+                @test get_nexpressions(eq, a.eid; n = 5) isa Vector{String}
+
+                exprs = all_expressions(eq; limit = 100)
+                @test names(exprs) == ["Id", "Expression", "Size", "Key"]
+                @test !isempty(exprs)
+                @test any(occursin("x0", string(e)) for e in exprs.Expression)
+
+                # Independently built fitted DB: insert a non-trivial leaf
+                # first so its eid assignment differs from the eqsat DB.
+                fitdb = joinpath(dir, "fitted.db")
+                fitted = ReggressionSession(DATASET; db = fitdb,
+                                            dataset_name = "sine")
+                try
+                    db_insert!(fitted, "sin(x0)")
+                    f1 = db_insert!(fitted, "t0 * x0")
+                    f2 = db_insert!(fitted, "t0 + x0")
+                    @test f1.eid != a.eid || f2.eid != b.eid
+
+                    set_fit!(fitted; eid = f1.eid, fitness = 0.8)
+                    set_fit!(fitted; eid = f2.eid, fitness = 0.4)
+
+                    rep = report(fitted, f1.eid)
+                    @test rep isa String
+                    @test occursin("Fitness", rep)
+
+                    lookup = fitness_lookup(fitted)
+                    @test !isempty(lookup)
+                    @test normalize_expression("(t0 * x0)") ==
+                          normalize_expression("(t5 * x0)")
+
+                    idx = findfirst(e -> occursin("*", string(e)) &&
+                                          occursin("x0", string(e)) &&
+                                          occursin("t0", string(e)),
+                                    exprs.Expression)
+                    @test idx !== nothing
+                    @test get(lookup, string(exprs.Key[idx]), missing) == 0.8
+
+                    idx2 = findfirst(e -> occursin("+", string(e)) &&
+                                           occursin("x0", string(e)) &&
+                                           occursin("t0", string(e)),
+                                     exprs.Expression)
+                    @test idx2 !== nothing
+                    @test get(lookup, string(exprs.Key[idx2]), missing) == 0.4
+                finally
+                    close(fitted)
+                end
+            finally
+                close(eq)
+            end
+        end
+    end
 end

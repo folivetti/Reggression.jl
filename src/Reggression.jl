@@ -22,6 +22,13 @@ export ReggressionSession,
        db_insert!,
        isnew,
        set_fit!,
+       eqsat_frontier,
+       canonical_eid,
+       all_expressions,
+       get_nexpressions,
+       report,
+       normalize_expression,
+       fitness_lookup,
        set_simple_output!,
        set_varnames!
 
