@@ -165,22 +165,72 @@ function set_fit!(reg::ReggressionSession; eid::Integer, fitness::Real,
 end
 
 """
+    ruleset_arg(ruleset) -> String
+
+Normalise a ruleset spec into its command-string form. Accepts a builtin rule
+set name (`"default"`, `"params"`, `"simple"`, `"constant"`, `"basic"`,
+`"fun"`, `"merge-only"`), `"@FILE"` with one rule per line (`"#"` comments), a
+single inline rule string, or a collection of rule strings (joined with `";"`).
+"""
+ruleset_arg(ruleset::AbstractString) = String(ruleset)
+ruleset_arg(ruleset) = join(String.(ruleset), "; ")
+
+"""
+    eqsat(reg; iterations=1, ruleset="default", fname="", fit_db="") -> String
+
+Run `iterations` steps of equality saturation over the whole DB-backed
+e-graph. Returns the native status message.
+
+`ruleset` selects the equivalence rules (see [`ruleset_arg`](@ref)):
+
+- a builtin rule set name: `"default"`, `"params"`, `"simple"`, `"constant"`,
+  `"basic"`, `"fun"` or `"merge-only"`;
+- `"@FILE"`: a text file with one rule per line (`"#"` comments);
+- a rule string or a vector of rule strings (joined with `";"`),
+  e.g. `"x + 0 -> x; log(exp(x)) <=> x"`.
+
+A rule is written `lhs -> rhs` (one-way) or `lhs <=> rhs` (bidirectional),
+optionally with conditions on the matched wildcards:
+`"x / x -> 1 | isNotZero(x)"`. Patterns use the usual expression syntax where
+`x<i>` is variable *i*, `t<i>` is parameter *i*, and single letters (or `v<i>`)
+are wildcards. `...` matches the remaining factors of a product (or summands of
+a sum) of any arity, e.g. `exp(v1) * ... -> recip(exp(negate(v1))) * ...`
+rewrites the `exp` factor inside any product. Known conditions: `isConst`,
+`isConstPos`, `isNotParam`, `isNotZero`, `isEven`, `isInteger`, `isPositive`,
+`isValid`.
+
+Note: this does not guarantee saturation; each rule is applied sequentially
+and large e-graphs can take some seconds.
+"""
+function eqsat(reg::ReggressionSession; iterations::Integer = 1,
+               ruleset = "default",
+               fname::AbstractString = "",
+               fit_db::AbstractString = "")
+    db = isempty(fname) ? reg.db : String(fname)
+    fd = isempty(fit_db) ? reg.fit_db : String(fit_db)
+    spec = isempty(fd) ? db : "$db:$fd"
+    return run_raw(reg,
+        "eqsat $spec $(reg.dataset_name) $iterations $(ruleset_arg(ruleset))")
+end
+
+"""
     eqsat_frontier(reg; iterations=10, ruleset="default",
                    fname="", fit_db="") -> String
 
 Re-saturate only the frontier of the e-graph: the classes created or merged
 since the last pass. Use this after a batch of `db_insert!` calls instead of a
-full `eqsat`.
+full [`eqsat`](@ref). `ruleset` accepts the same specs as [`eqsat`](@ref)
+(builtin name, `"@FILE"`, inline rule string, or a vector of rules).
 """
 function eqsat_frontier(reg::ReggressionSession; iterations::Integer = 10,
-                        ruleset::AbstractString = "default",
+                        ruleset = "default",
                         fname::AbstractString = "",
                         fit_db::AbstractString = "")
     db = isempty(fname) ? reg.db : String(fname)
     fd = isempty(fit_db) ? reg.fit_db : String(fit_db)
     spec = isempty(fd) ? db : "$db:$fd"
     return run_raw(reg,
-        "eqsat-frontier $spec $(reg.dataset_name) $iterations $ruleset")
+        "eqsat-frontier $spec $(reg.dataset_name) $iterations $(ruleset_arg(ruleset))")
 end
 
 """
@@ -226,14 +276,34 @@ function all_expressions(reg::ReggressionSession; limit::Integer = 0,
 end
 
 """
-    get_nexpressions(reg, eid; n=10, canonicalize=true,
+    get_nexpressions(reg, eid; n=10, permutations=false, as_div=false,
+                     as_sqr=false, maxlen=0, canonicalize=true,
                      fname="", fit_db="") -> Vector{String}
 
-Return up to `n` expression variants from the e-class `eid`. By default the id
-is canonicalised first, so this is safe to call with eids saved before an
-equality-saturation merge.
+Return up to `n` expression variants from the e-class `eid`. The expressions
+are enumerated by crossing the e-node alternatives of the e-class and its
+sub-classes (so rewritten equivalents show up here), deduplicated by their
+printed form. By default the id is canonicalised first, so this is safe to call
+with eids saved before an equality-saturation merge.
+
+Options:
+
+- `permutations`: `true` or `"permutations"` also displays the distinct
+  orderings of the children of every sum and product in each expression
+  (e.g. `x + 2*x + log(x)`, `2*x + x + log(x)`, ...), natural order first;
+  `false` or `"off"` displays each expression once.
+- `as_div`: render `Recip` factors inside products as division, paired with
+  the factor before them (`Mul[x, y, Recip z]` renders as `x * (y / z)`), so
+  permuted orderings stay distinct.
+- `as_sqr`: render squares as `SQR(x)` instead of `(x ^ 2.0)`.
+- `maxlen`: maximum expression size (0 = no limit), counted as the number of
+  nodes as written; larger expressions are pruned while enumerating.
 """
 function get_nexpressions(reg::ReggressionSession, eid::Integer; n::Integer = 10,
+                          permutations = false,
+                          as_div::Bool = false,
+                          as_sqr::Bool = false,
+                          maxlen::Integer = 0,
                           canonicalize::Bool = true,
                           fname::AbstractString = "",
                           fit_db::AbstractString = "")
@@ -241,8 +311,19 @@ function get_nexpressions(reg::ReggressionSession, eid::Integer; n::Integer = 10
     fd = isempty(fit_db) ? reg.fit_db : String(fit_db)
     spec = isempty(fd) ? db : "$db:$fd"
     eid = canonicalize ? canonical_eid(reg, eid; fname = db, fit_db = fd) : eid
+
+    opts = String[]
+    if permutations isa Bool
+        push!(opts, permutations ? "permutations" : "off")
+    else
+        push!(opts, String(permutations))
+    end
+    as_div && push!(opts, "div")
+    as_sqr && push!(opts, "sqr")
+    maxlen > 0 && push!(opts, "maxlen=$(Int(maxlen))")
+
     out = strip(run_raw(reg,
-        "getNExprs $spec $(reg.dataset_name) $n $eid"))
+        "getNExprs $spec $(reg.dataset_name) $n $eid $(join(opts, ' '))"))
     lines = isempty(out) ? String[] : String.(split(out, '\n'))
     isempty(lines) && return String[]
     return first(lines) == "Expression" ? lines[2:end] : lines

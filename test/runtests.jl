@@ -133,7 +133,48 @@ const DATASET = joinpath(@__DIR__, "data", "sine.csv")
                 @test variants isa Vector{String}
                 @test any(occursin("x0", v) for v in variants)
 
+                # Display options mirror the Python getNExpressions API.
+                perms = get_nexpressions(eq, a.eid; n = 10, permutations = true)
+                @test perms isa Vector{String}
+                @test length(perms) >= length(variants)
+                @test any(occursin("x0", v) for v in perms)
+                @test get_nexpressions(eq, a.eid; n = 10,
+                                       permutations = "off") isa Vector{String}
+                @test get_nexpressions(eq, a.eid; n = 10, as_div = true,
+                                       as_sqr = true) isa Vector{String}
+                # t0 * x0 has size 3; a tighter bound prunes it entirely.
+                @test isempty(get_nexpressions(eq, a.eid; n = 5, maxlen = 2))
+                @test !isempty(get_nexpressions(eq, a.eid; n = 5, maxlen = 3))
+
+                # Ruleset specs: builtin name, inline rule(s), rule vector,
+                # @FILE, and an unknown spec (reported as a native message).
+                @test Reggression.ruleset_arg("default") == "default"
+                @test Reggression.ruleset_arg(["x + 0 -> x", "x * 1 -> x"]) ==
+                      "x + 0 -> x; x * 1 -> x"
+
+                msg = eqsat(eq; iterations = 1)
+                @test occursin("db-eqsat", msg)
+
+                msg = eqsat(eq; iterations = 1, ruleset = "x + 0 -> x")
+                @test occursin("db-eqsat", msg)
+
+                msg = eqsat(eq; iterations = 1,
+                            ruleset = ["x + 0 -> x", "x * 1 -> x"])
+                @test occursin("db-eqsat", msg)
+
+                rules_file = joinpath(dir, "custom_rules.txt")
+                write(rules_file, "# custom rules\nx + 0 -> x\nx * 1 -> x\n")
+                msg = eqsat(eq; iterations = 1, ruleset = "@$rules_file")
+                @test occursin("db-eqsat", msg)
+
+                msg = eqsat(eq; iterations = 1, ruleset = "no-such-ruleset")
+                @test occursin("failed", msg)
+
                 msg = eqsat_frontier(eq; iterations = 1)
+                @test occursin("re-saturated", msg)
+
+                msg = eqsat_frontier(eq; iterations = 1,
+                                     ruleset = ["x + 0 -> x", "x * 1 -> x"])
                 @test occursin("re-saturated", msg)
 
                 # Eids saved before eqsat can still be resolved.

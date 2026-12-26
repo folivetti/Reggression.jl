@@ -53,10 +53,13 @@ REGRESSION_LIB=/path/to/libreggression_capi.so julia --project -e 'using Reggres
 - `db_insert!(reg, expr; alg)` → `InsertResult(eid, existed)`
 - `isnew(result)`
 - `set_fit!(reg; eid, fitness)`
+- `ruleset_arg(spec)` → normalise a ruleset spec (builtin name, `@FILE`, rule
+  string, or vector of rules)
+- `eqsat(reg; iterations, ruleset)` → `String`
 - `eqsat_frontier(reg; iterations, ruleset)`
 - `canonical_eid(reg, eid)`
 - `all_expressions(reg; limit)` → `Id, Expression, Size, Key`
-- `get_nexpressions(reg, eid; n)`
+- `get_nexpressions(reg, eid; n, permutations, as_div, as_sqr, maxlen)`
 - `report(reg, eid; ci, data, test_data, loss)`
 - `fitness_lookup(fitted; n)` → `Dict{String,Float64}` keyed by `Key`
 - `normalize_expression(expr)`
@@ -64,6 +67,26 @@ REGRESSION_LIB=/path/to/libreggression_capi.so julia --project -e 'using Reggres
 - `run_raw(reg, query)` / `run_query(reg, query; dataframe)`
 - `native_version()` / `version()`
 - `set_simple_output!`, `set_varnames!`
+
+### Custom rulesets
+
+`eqsat` and `eqsat_frontier` accept any ruleset spec: a builtin name
+(`"default"`, `"params"`, `"simple"`, `"constant"`, `"basic"`, `"fun"`,
+`"merge-only"`), a rules file, inline rules, or a vector of rules:
+
+```julia
+eqsat(egg; iterations = 5, ruleset = "merge-only")
+eqsat(egg; iterations = 5, ruleset = "x + 0 -> x; log(exp(x)) <=> x")
+eqsat(egg; iterations = 5, ruleset = ["x + 0 -> x", "x / x -> 1 | isNotZero(x)"])
+eqsat(egg; iterations = 5, ruleset = "@my_rules.txt")   # one rule per line
+```
+
+Rules are `lhs -> rhs` (one-way) or `lhs <=> rhs` (bidirectional), optionally
+with conditions on the matched wildcards (`"x / x -> 1 | isNotZero(x)"`).
+Patterns use `x<i>` for feature *i*, `t<i>` for parameter *i*, single letters
+(or `v<i>`) as wildcards, and `...` for the remaining factors of a product (or
+summands of a sum). Known conditions: `isConst`, `isConstPos`, `isNotParam`,
+`isNotZero`, `isEven`, `isInteger`, `isPositive`, `isValid`.
 
 ### Joining an independently built fitted DB
 
