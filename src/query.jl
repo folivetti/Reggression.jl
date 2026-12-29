@@ -121,12 +121,18 @@ Base.show(io::IO, r::InsertResult) =
 isnew(r::InsertResult) = !r.existed
 
 """
-    db_insert!(reg, expr; alg="TIR", fname="", fit_db="") -> InsertResult
+    db_insert!(reg, expr; alg="TIR", relab=true, fname="", fit_db="") -> InsertResult
 
 Insert one expression into the DB-backed e-graph, without fitting it. Returns
 the root e-class id and whether the expression already existed (structurally)
 before the call. `alg` selects the parser (`TIR`, `HL`, `OPERON`, `BINGO`,
 `GOMEA`, `PYSR`, `SBP`, `EPLEX`, `NEOGP`).
+
+`relab` controls the parameter labeling: with `relab=true` (the default) the
+parameter indices are relabeled per occurrence (so `t0 + t0` arrives as two
+distinct parameters); with `relab=false`, `t<N>` is exactly `Param N`, no
+relabeling -- repeated `tN` labels stay shared and a printed form can be
+re-inserted verbatim into its own e-class (round-trip closure).
 
 This is the local eggp delta: the subgraph is written through and
 content-addressed, so repeated inserts of the same expression return the same
@@ -135,12 +141,14 @@ content-addressed, so repeated inserts of the same expression return the same
 """
 function db_insert!(reg::ReggressionSession, expr::AbstractString;
                     alg::AbstractString = "TIR",
+                    relab::Bool = true,
                     fname::AbstractString = "",
                     fit_db::AbstractString = "")
     db = isempty(fname) ? reg.db : String(fname)
     fd = isempty(fit_db) ? reg.fit_db : String(fit_db)
     spec = isempty(fd) ? db : "$db:$fd"
-    out = strip(run_raw(reg, "insert-check $spec $(reg.dataset_name) $alg $expr"))
+    alg_arg = relab ? String(alg) : "$(alg)-PARAMS"
+    out = strip(run_raw(reg, "insert-check $spec $(reg.dataset_name) $alg_arg $expr"))
     parts = split(out, ',')
     length(parts) == 2 || throw(ReggressionError("insert failed: $out"))
     eid = tryparse(Int, parts[1])

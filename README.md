@@ -50,7 +50,9 @@ REGRESSION_LIB=/path/to/libreggression_capi.so julia --project -e 'using Reggres
 
 - `ReggressionSession(dataset; ...)`
 - `top(reg, n; filters, criteria, pattern, root, negate, ci, data)`
-- `db_insert!(reg, expr; alg)` → `InsertResult(eid, existed)`
+- `db_insert!(reg, expr; alg, relab=true)` → `InsertResult(eid, existed)`
+  (`relab=false` preserves parameter indices: `t<N>` is exactly `Param N`,
+  repeated `tN` labels stay shared and printed forms round-trip)
 - `isnew(result)`
 - `set_fit!(reg; eid, fitness)`
 - `ruleset_arg(spec)` → normalise a ruleset spec (builtin name, `@FILE`, rule
